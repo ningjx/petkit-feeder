@@ -228,7 +228,6 @@ class MediaManager:
         """Determine if a media should be processed as missing."""
         if self._should_skip_event_type(media_cloud.event_type, event_filter):
             return False
-        _LOGGER.debug("Process media => %s ", media_cloud)
         return self._is_media_missing(media_cloud, dl_types)
 
     @staticmethod

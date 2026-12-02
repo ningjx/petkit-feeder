@@ -484,8 +484,7 @@ class PetKitClient:
                 _LOGGER.error(
                     "Task failure in %s: %s",
                     label,
-                    repr(result),
-                    exc_info=result,
+                    type(result).__name__,
                 )
 
     async def get_devices_data(self, device_id: int | None = None) -> None:
@@ -653,37 +652,13 @@ class PetKitClient:
             headers=await self.get_session_id(),
         )
 
-        # 调试日志：打印 FeederRecord 的原始响应
-        if data_class.__name__ == "FeederRecord":
-            _LOGGER.debug(
-                "FeederRecord API 响应 (endpoint=%s, params=%s): %s",
-                endpoint,
-                query_param,
-                response,
-            )
-
         # Workaround for the litter box T6
         if isinstance(response, dict) and response.get("list", None):
             response = response.get("list", [])
-                # 调试日志：打印 FeederRecord 的原始响应
-        if data_class.__name__ == "FeederRecord":
-            _LOGGER.debug(
-                "response 获取列表: %s",
-                response,
-            )
-        # Check if the response is a list or a dict
         if isinstance(response, list):
-            if data_class.__name__ == "FeederRecord":
-              _LOGGER.debug( "response 检测到列表" )
             device_data = [data_class(**item) for item in response]
-            if data_class.__name__ == "FeederRecord":
-              _LOGGER.debug( "device_data 值: %s", device_data )
         elif isinstance(response, dict):
-            if data_class.__name__ == "FeederRecord":
-              _LOGGER.debug( "response 没有检测到列表" )
             device_data = data_class(**response)
-            if data_class.__name__ == "FeederRecord":
-              _LOGGER.debug( "device_data 值: %s", device_data )
         else:
             _LOGGER.error("Unexpected response type: %s", type(response))
             return
@@ -739,11 +714,6 @@ class PetKitClient:
                     headers=await self.get_session_id(),
                 )
                 
-                _LOGGER.debug(
-                    "Feeding record response for date %s: %s",
-                    date_str, response
-                )
-                
                 if isinstance(response, dict):
                     feed_list = response.get("feed", [])
                     eat_list = response.get("eat", [])
@@ -754,7 +724,7 @@ class PetKitClient:
             except Exception as err:
                 _LOGGER.warning(
                     "Failed to fetch feeding records for date %s: %s",
-                    date_str, err
+                    date_str, type(err).__name__
                 )
         
         merged_record_data = {
@@ -1253,7 +1223,7 @@ class PrepReq:
             if key.lower() not in headers_lower_keys:
                 _headers[key] = value
         
-        _LOGGER.debug("Request: %s %s , Header: %s", method, _url, _headers)
+        _LOGGER.debug("Request: %s %s", method, _url.partition("?")[0])
         try:
             async with self.session.request(
                 method,

@@ -229,41 +229,6 @@ class PetkitDataUpdateCoordinator(DataUpdateCoordinator):
             
             self._device = DeviceFactory.create(device_data)
 
-            # 记录一次设备对象的可用属性，方便调试实体取值
-            try:
-                attrs = {
-                    k: getattr(device_data, k)
-                    for k in dir(device_data)
-                    if not k.startswith("_")
-                }
-                _LOGGER.debug("设备属性快照（截断显示）：%s", {k: attrs[k] for k in list(attrs)[:20]})
-            except Exception:  # 日志失败不影响正常更新
-                _LOGGER.debug("无法记录设备属性快照", exc_info=True)
-
-            # 详细打印 device_records 结构，用于分析喂食历史
-            try:
-                device_records = getattr(device_data, "device_records", None)
-                if device_records is not None:
-                    _LOGGER.debug("device_records 完整结构：%s", device_records)
-                    # 尝试打印 device_records 的所有属性
-                    if hasattr(device_records, "__dict__"):
-                        _LOGGER.debug("device_records.__dict__: %s", device_records.__dict__)
-                    # 尝试打印 device_records 的所有字段
-                    record_attrs = {
-                        k: getattr(device_records, k)
-                        for k in dir(device_records)
-                        if not k.startswith("_")
-                    }
-                    _LOGGER.debug("device_records 所有属性：%s", record_attrs)
-                    
-                    # 解析喂食历史记录
-                    feeding_history = self._parse_feeding_history(device_records)
-                    _LOGGER.debug("解析后的喂食历史：%s", feeding_history)
-                else:
-                    _LOGGER.debug("device_records 为 None，设备可能暂无历史记录")
-            except Exception as e:
-                _LOGGER.debug("无法记录 device_records 结构：%s", e, exc_info=True)
-
             _LOGGER.info("数据更新成功，设备：%s", device_data.name if hasattr(device_data, 'name') else self._device_id)
             
             self._schedule_plan_refresh(device_data)

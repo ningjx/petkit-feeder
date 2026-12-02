@@ -17,6 +17,7 @@ from custom_components import petkit_feeder
 from custom_components.petkit_feeder import config_flow, coordinator, diagnostics
 from custom_components.petkit_feeder.const import DOMAIN
 from custom_components.petkit_feeder.pypetkitapi.exceptions import PetkitAuthenticationError
+from custom_components.petkit_feeder.pypetkitapi.feeder_container import FeederRecord
 from custom_components.petkit_feeder.utils.timezone import async_get_feeder_time_zone
 
 
@@ -77,10 +78,15 @@ class SetupTests(IsolatedAsyncioTestCase):
             api._session = None
             api.login = AsyncMock()
             api.get_devices_data = AsyncMock()
+            records = FeederRecord(feed=[{"items": [{"aesKey": "test-recording-key"}]}])
             api.petkit_entities = {
-                21: config_flow.Feeder.model_construct(id=21, name="Feeder", type="d4")
+                21: config_flow.Feeder.model_construct(
+                    id=21, name="Feeder", type="d4", device_records=records
+                )
             }
-            self.assertTrue(await petkit_feeder.async_setup_entry(hass, entry))
+            with self.assertLogs(coordinator.__name__, "DEBUG") as logs:
+                self.assertTrue(await petkit_feeder.async_setup_entry(hass, entry))
+            self.assertNotIn("test-recording-key", "\n".join(logs.output))
         feeder = hass.data[DOMAIN][entry.entry_id]
         self.addAsyncCleanup(feeder.cleanup)
         metadata = await loader.async_get_integration(hass, DOMAIN)

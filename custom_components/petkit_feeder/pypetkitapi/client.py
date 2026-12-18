@@ -7,11 +7,9 @@ import hashlib
 from http import HTTPMethod
 import logging
 import statistics
-from typing import Any
 
 import aiohttp
 from aiohttp import ContentTypeError
-import m3u8
 
 from . import utils
 from .bluetooth import BluetoothManager
@@ -28,7 +26,6 @@ from .const import (
     DEVICES_PURIFIER,
     DEVICES_WATER_FOUNTAIN,
     ERR_KEY,
-    FEEDER_WITH_CAMERA,
     LITTER_NO_CAMERA,
     LITTER_WITH_CAMERA,
     LIVE_DATA,
@@ -130,11 +127,9 @@ class PetKitClient:
         )
         self.bluetooth_manager = BluetoothManager(self, **kwargs)
         self._debug_test = kwargs.get(PTK_DBG, False)
-        from . import MediaManager
 
         from . import __version__
 
-        self.media_manager = MediaManager(**kwargs)
 
         _LOGGER.debug("PetKit Client initialized (version %s)", __version__)
         if self._debug_test:
@@ -494,13 +489,12 @@ class PetKitClient:
             await self._get_account_data()
 
         device_list = self._collect_devices()
-        main_tasks, record_tasks, media_tasks = self._prepare_tasks(
+        main_tasks, record_tasks = self._prepare_tasks(
             device_list, device_id
         )
 
         await self._safe_gather(main_tasks, "main_tasks")
         await self._safe_gather(record_tasks, "record_tasks")
-        await self._safe_gather(media_tasks, "media_tasks")
         await self._execute_stats_tasks()
 
         end_time = datetime.now()
@@ -521,14 +515,13 @@ class PetKitClient:
 
     def _prepare_tasks(
         self, device_list: list[Device], device_id: int | None
-    ) -> tuple[list, list, list]:
+    ) -> tuple[list, list]:
         """Prepare main and record tasks based on device types.
         :param device_list: List of devices.
-        :return: Tuple of main tasks, record tasks and media tasks.
+        :return: Lists of main tasks and record tasks.
         """
         main_tasks: list = []
         record_tasks: list = []
-        media_tasks: list = []
 
         for device in device_list:
             device_type = device.device_type
@@ -539,13 +532,12 @@ class PetKitClient:
             if device_type in DEVICES_FEEDER:
                 main_tasks.append(self._fetch_device_data(device, Feeder))
                 record_tasks.append(self._fetch_weekly_feeding_records(device))
-                self._add_feeder_task_by_type(media_tasks, device_type, device)
 
             elif device_type in DEVICES_LITTER_BOX:
                 main_tasks.append(self._fetch_device_data(device, Litter))
                 record_tasks.append(self._fetch_device_data(device, LitterRecord))
                 self._add_lb_task_by_type(
-                    record_tasks, media_tasks, device_type, device
+                    record_tasks, device_type, device
                 )
 
             elif device_type in DEVICES_WATER_FOUNTAIN:
@@ -557,18 +549,16 @@ class PetKitClient:
             elif device_type in DEVICES_PURIFIER:
                 main_tasks.append(self._fetch_device_data(device, Purifier))
 
-        return main_tasks, record_tasks, media_tasks
+        return main_tasks, record_tasks
 
     def _add_lb_task_by_type(
         self,
         record_tasks: list,
-        media_tasks: list,
         device_type: str,
         device: Device,
     ) -> None:
         """Add specific tasks for litter box devices.
         :param record_tasks: List of record tasks.
-        :param media_tasks: List of media tasks.
         :param device_type: Device type.
         :param device: Device data.
         """
@@ -576,18 +566,6 @@ class PetKitClient:
             record_tasks.append(self._fetch_device_data(device, LitterStats))
         if device_type in LITTER_WITH_CAMERA:
             record_tasks.append(self._fetch_device_data(device, PetOutGraph))
-            media_tasks.append(self._fetch_media(device))
-
-    def _add_feeder_task_by_type(
-        self, media_tasks: list, device_type: str, device: Device
-    ) -> None:
-        """Add specific tasks for feeder box devices.
-        :param media_tasks: List of media tasks.
-        :param device_type: Device type.
-        :param device: Device data.
-        """
-        if device_type in FEEDER_WITH_CAMERA:
-            media_tasks.append(self._fetch_media(device))
 
     async def _execute_stats_tasks(self) -> None:
         """Execute tasks to populate pet stats."""
@@ -597,17 +575,6 @@ class PetKitClient:
             if isinstance(entity, Litter)
         ]
         await self._safe_gather(stats_tasks, "stats_tasks")
-
-    async def _fetch_media(self, device: Device) -> None:
-        """Fetch media data from the PetKit servers.
-        :param device: Device data.
-        """
-        _LOGGER.debug("Fetching media data for device: %s", device.device_id)
-
-        device_entity = self.petkit_entities[device.device_id]
-        device_entity.medias = await self.media_manager.gather_all_media_from_cloud(
-            [device_entity]
-        )
 
     async def _fetch_device_data(
         self,
@@ -1036,59 +1003,6 @@ class PetKitClient:
                     and value.timestamp is not None
                 ):
                     pet.last_defecation = value.timestamp
-
-    async def get_cloud_video(self, video_url: str) -> dict[str, str | int] | None:
-        """Get the video m3u8 link from the cloud.
-        :param video_url: URL of the video.
-        :return: Video data.
-        """
-        response = await self.req.request(
-            method=HTTPMethod.POST,
-            url=video_url,
-            headers=await self.get_session_id(),
-        )
-        if not isinstance(response, list) or not response:
-            _LOGGER.debug(
-                "No video data found from cloud, looks like you don't have a care+ subscription ? or video is not uploaded yet."
-            )
-            return None
-        return response[0]
-
-    async def extract_segments_m3u8(
-        self, m3u8_url: str
-    ) -> tuple[Any, str | None, list[str | None]]:
-        """Extract segments from the m3u8 file.
-        :param: m3u8_url: URL of the m3u8 file
-        :return: aes_key, key_iv, segment_lst
-        """
-        # Extract segments from m3u8 file
-        response = await self.req.request(
-            method=HTTPMethod.GET,
-            url=m3u8_url,
-            headers=await self.get_session_id(),
-        )
-        m3u8_obj = m3u8.loads(response[RES_KEY])
-
-        if not m3u8_obj.segments or not m3u8_obj.keys:
-            return None, None, []
-
-        # Extract segments from m3u8 file
-        segment_lst = [segment.uri for segment in m3u8_obj.segments]
-        # Extract key_uri and key_iv from m3u8 file
-        key_uri = m3u8_obj.keys[0].uri
-        key_iv = str(m3u8_obj.keys[0].iv)
-
-        if not key_uri or not key_iv:
-            return None, None, []
-
-        # Extract aes_key from video segments
-        response = await self.req.request(
-            method=HTTPMethod.GET,
-            url=key_uri,
-            full_url=True,
-            headers=await self.get_session_id(),
-        )
-        return response[RES_KEY], key_iv, segment_lst
 
     async def send_api_request(
         self,
